@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -47,11 +48,36 @@ func (a *App) badges(c *plotto.Conflict) []span {
 	return out
 }
 
+// distance returns a mark with the number of steps from a Conflict to an
+// ending of the C Clause, for example ⇢2. A terminal Conflict of the
+// C Clause has its own mark and gets none.
+func (a *App) distance(c *plotto.Conflict) []span {
+	if !a.opts.Distance || c.IsTerminalFor(a.plot.Masterplot.C) {
+		return nil
+	}
+	n, ok := a.d.Graph(a.opts.Reverse).ToEnding(a.plot.Masterplot.C, c.ID)
+	if !ok {
+		return nil
+	}
+	return []span{{" ", stText}, {fmt.Sprintf("⇢%d", n), stGood}}
+}
+
+// themeStyle gives each group of the book a color.
+func themeStyle(c *plotto.Conflict) uv.Style {
+	switch c.Group {
+	case "Love and Courtship":
+		return uv.Style{Fg: ansi.Magenta}
+	case "Married Life":
+		return uv.Style{Fg: ansi.Blue}
+	}
+	return uv.Style{Fg: ansi.Yellow}
+}
+
 // conflictRow makes a list row for a Conflict: a head line and a preview of
 // the text.
 func (a *App) conflictRow(e *plotto.Entry, head line, width, maxLines int) row {
 	head = append(head, a.badges(e.Conflict)...)
-	ls := wrap(segSpans(e.Segments(), stText), width)
+	ls := wrap(segSpans(a.View().Segments(e), stText), width)
 	if maxLines > 0 {
 		ls = clip(ls, maxLines, width)
 	}
@@ -92,6 +118,26 @@ func (a *App) footer(p *painter, b uv.Rectangle, hints ...string) {
 func (a *App) titleBar(p *painter, b uv.Rectangle, text string) {
 	used := p.text(b.Min.X+1, b.Min.Y, b.Dx()-2, "plotteau", stAccent)
 	p.text(b.Min.X+1+used+2, b.Min.Y, b.Dx()-used-4, text, stFaint)
+}
+
+// projectLine names the project: the title or the file, a mark for changes
+// that are not saved, and the branch.
+func (a *App) projectLine() string {
+	var parts []string
+	name := a.proj.Title
+	if name == "" && a.path != "" {
+		name = filepath.Base(a.path)
+	}
+	if name != "" {
+		if a.dirty {
+			name += " ●"
+		}
+		parts = append(parts, name)
+	}
+	if n := len(a.proj.Plots); n > 1 {
+		parts = append(parts, fmt.Sprintf("branch %d/%d “%s”", a.proj.Active+1, n, a.plot.Name))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // ---- Masterplot screen ----
@@ -227,8 +273,9 @@ func (a *App) detail(e *plotto.Entry, width int) []line {
 	}
 	out = append(out, line{})
 
+	v := a.View()
 	if len(c.Parts) == 1 {
-		out = append(out, wrap(segSpans(e.PartSegments(1), stText), width)...)
+		out = append(out, wrap(segSpans(v.PartSegments(e, 1), stText), width)...)
 	} else {
 		for i := range c.Parts {
 			base, mark := stText, stID
@@ -236,7 +283,7 @@ func (a *App) detail(e *plotto.Entry, width int) []line {
 				base, mark = stFaint, stFaint
 			}
 			num := fmt.Sprintf("%d", i+1)
-			out = append(out, numbered(num, mark, segSpans(e.PartSegments(i+1), base), width, 0).lines...)
+			out = append(out, numbered(num, mark, segSpans(v.PartSegments(e, i+1), base), width, 0).lines...)
 		}
 	}
 	out = append(out, line{})
@@ -257,6 +304,9 @@ func (a *App) detail(e *plotto.Entry, width int) []line {
 				spans = append(spans, span{" · ", stFaint})
 			}
 			spans = append(spans, span{s, stSymbol})
+			if name := v.Name(s); name != s {
+				spans = append(spans, span{" " + name, stBold})
+			}
 			if ch := a.d.Character(s); ch != nil {
 				spans = append(spans, span{" " + ch.Description, stFaint})
 			}
@@ -268,162 +318,15 @@ func (a *App) detail(e *plotto.Entry, width int) []line {
 		out = append(out, wrap([]span{{"Also: " + note, stFaint}}, width)...)
 	}
 	info := fmt.Sprintf("%d lead-ups · %d carry-ons", len(c.LeadUps), len(e.Suggestions(plotto.CarryOn)))
+	if a.opts.Reverse {
+		info = fmt.Sprintf("%d lead-ups · %d carry-ons, with reverse links",
+			len(a.d.Steps(e, plotto.LeadUp, true)), len(a.d.Steps(e, plotto.CarryOn, true)))
+	}
 	if e.Origin != "" {
 		info = "From " + e.Origin + " · " + info
 	}
 	out = append(out, wrap([]span{{info, stFaint}}, width)...)
 	return out
-}
-
-// ---- Explore screen ----
-
-func (a *App) drawExplore(p *painter, b uv.Rectangle) {
-	y := b.Min.Y
-	a.titleBar(p, b, "")
-	if b.Dy() >= 30 {
-		p.lines(uv.Rect(b.Min.X+11, y, b.Dx()-12, 3), a.masterplotLines())
-		y += 3
-	} else {
-		p.text(b.Min.X+11, y, b.Dx()-12, a.plot.Masterplot.Sentence(a.d), stText)
-		y++
-	}
-
-	detailH := b.Dy() * 30 / 100
-	if detailH < 7 {
-		detailH = 7
-	}
-	if detailH > 14 {
-		detailH = 14
-	}
-	colsH := b.Max.Y - 1 - detailH - y
-	wSide := b.Dx() * 30 / 100
-	wMid := b.Dx() - 2*wSide
-	rects := [3]uv.Rectangle{
-		uv.Rect(b.Min.X, y, wSide, colsH),
-		uv.Rect(b.Min.X+wSide, y, wMid, colsH),
-		uv.Rect(b.Min.X+wSide+wMid, y, wSide, colsH),
-	}
-	detailRect := uv.Rect(b.Min.X, y+colsH, b.Dx(), detailH)
-
-	cur := a.current()
-	of := ""
-	if cur != nil {
-		of = " of " + cur.Conflict.ID
-	}
-
-	// The side columns: lead-ups on the left, carry-ons on the right.
-	var hover *plotto.Suggestion
-	for _, col := range []int{colLeadUps, colCarryOns} {
-		title := "Lead-ups" + of
-		if col == colCarryOns {
-			title = "Carry-ons" + of
-		}
-		sugs := a.suggestions(col)
-		note := ""
-		if len(sugs) > 0 {
-			a.lists[col].clamp(len(sugs))
-			note = fmt.Sprintf("%d/%d", a.lists[col].sel+1, len(sugs))
-		}
-		inner := p.panel(rects[col], title, note, a.col == col)
-		w := listWidth(inner)
-		if len(sugs) == 0 {
-			msg := "The book gives no lead-up here."
-			if col == colCarryOns {
-				msg = "The book gives no carry-on here."
-			}
-			if cur == nil {
-				msg = ""
-			}
-			p.lines(inner, wrap([]span{{msg, stFaint}}, inner.Dx()))
-			continue
-		}
-		rows := make([]row, len(sugs))
-		for i, s := range sugs {
-			first := a.d.Follow(cur, s[0], "")
-			head := line{{s.Label(a.d), stID}}
-			inPlot := true
-			for _, l := range s {
-				if !a.plot.Contains(l.Ref) {
-					inPlot = false
-				}
-			}
-			if inPlot {
-				head = append(head, span{" ✓", stGood})
-			}
-			if len(s) > 1 {
-				last := a.d.Conflict(s[len(s)-1].Ref)
-				head = append(head, a.badges(last)...)
-				ls := clip(wrap(segSpans(first.Segments(), stText), w), 2, w)
-				rows[i] = row{lines: append([]line{head}, ls...)}
-			} else {
-				rows[i] = a.conflictRow(&first, head, w, 2)
-			}
-		}
-		p.list(inner, rows, &a.lists[col], a.col == col)
-		if a.col == col {
-			hover = &sugs[a.lists[col].sel]
-		}
-	}
-
-	// The middle column: the plot.
-	note := ""
-	if n := len(a.plot.Entries); n > 0 {
-		note = fmt.Sprintf("%d/%d", a.lists[colPlot].sel+1, n)
-	}
-	inner := p.panel(rects[colPlot], "Plot", note, a.col == colPlot)
-	if cur == nil {
-		p.lines(inner, []line{
-			{{"The plot is empty.", stText}},
-			{},
-			{{"n", stKey}, {"  choose a Conflict of the B Clause", stFaint}},
-			{{"/", stKey}, {"  search all Conflicts", stFaint}},
-			{{"u", stKey}, {"  undo", stFaint}},
-		})
-	} else {
-		w := listWidth(inner)
-		rows := make([]row, len(a.plot.Entries))
-		for i := range a.plot.Entries {
-			e := &a.plot.Entries[i]
-			head := line{{fmt.Sprintf("%d. ", i+1), stFaint}, {e.Label(), stID}}
-			r := a.conflictRow(e, head, w, 0)
-			r.gap = true
-			rows[i] = r
-		}
-		p.list(inner, rows, &a.lists[colPlot], a.col == colPlot)
-	}
-
-	// The detail panel shows the item under the cursor.
-	switch {
-	case cur == nil:
-		p.panel(detailRect, "Detail", "", false)
-	case hover != nil:
-		title := "Suggestion " + hover.Label(a.d)
-		dInner := p.panel(detailRect, title, "", false)
-		var ls []line
-		if len(*hover) > 1 {
-			ls = append(ls, line{{"Compound suggestion: use these Conflicts together, in sequence.", stFaint}}, line{})
-		}
-		for i, l := range *hover {
-			if i > 0 {
-				ls = append(ls, line{})
-			}
-			e := a.d.Follow(cur, l, "")
-			ls = append(ls, a.detail(&e, dInner.Dx())...)
-		}
-		p.lines(dInner, ls)
-	default:
-		dInner := p.panel(detailRect, "Conflict "+cur.Conflict.ID, "", false)
-		p.lines(dInner, a.detail(cur, dInner.Dx()))
-	}
-
-	switch a.col {
-	case colPlot:
-		a.footer(p, b, "↑↓←→", "move", "enter", "carry-ons", "x", "remove", "J/K", "reorder", "1-9", "parts", "o", "option", "c", "change", "e", "endings", "/", "search", "n", "B list", "s", "save", "u", "undo", "m", "masterplot", "?", "help")
-	case colLeadUps:
-		a.footer(p, b, "↑↓←→", "move", "enter", "add before", "r", "random", "e", "endings", "/", "search", "u", "undo", "s", "save", "?", "help", "q", "quit")
-	default:
-		a.footer(p, b, "↑↓←→", "move", "enter", "add after", "r", "random", "e", "endings", "/", "search", "u", "undo", "s", "save", "?", "help", "q", "quit")
-	}
 }
 
 // ---- Overlays ----
@@ -444,13 +347,21 @@ func (a *App) modal(p *painter, b uv.Rectangle, w, h int, title, note string) uv
 func (a *App) drawSearch(p *painter, b uv.Rectangle) {
 	s := &a.search
 	note := fmt.Sprintf("%d found", len(s.results))
-	inner := a.modal(p, b, 110, b.Dy()-2, "Search Conflicts", note)
+	title := "Search Conflicts"
+	if s.title != "" {
+		title = s.title
+	}
+	inner := a.modal(p, b, 110, b.Dy()-2, title, note)
 
 	p.line(inner.Min.X, inner.Min.Y, inner.Dx(), line{{"› ", stAccent}, {s.query, stBold}, {"█", stAccent}})
 	filter := line{{"tab", stKey}, {"  all Conflicts", stFaint}}
 	if s.terminal != 0 {
 		cc := a.d.CClause(s.terminal)
 		filter = line{{"tab", stKey}, {"  endings only: ", stFaint}, {fmt.Sprintf("C%d", cc.Number), stGoodHot}, {" " + cc.Text, stGood}}
+	} else if s.similar != nil && s.query == "" {
+		filter = line{{"The Conflicts with words most like those of " + s.similar.ID + ". Type to search all Conflicts.", stFaint}}
+	} else if len(s.subst) > 0 {
+		filter = line{{"Each Conflict is shown with " + plotto.ModifierLabel(s.subst.Changes(), nil, nil), stFaint}}
 	}
 	p.line(inner.Min.X, inner.Min.Y+1, inner.Dx(), filter)
 
@@ -462,10 +373,12 @@ func (a *App) drawSearch(p *painter, b uv.Rectangle) {
 		win := a.windowRows(len(s.results), &s.list, listRect.Dy(), func(i int) row {
 			c := s.results[i].Conflict
 			e := plotto.NewEntry(c, "")
+			e.Subst = s.subst
 			head := line{{c.ID, stID}, {"  " + c.Subgroup, stFaint}}
 			if a.plot.Contains(c.ID) {
 				head = append(head, span{" ✓", stGood})
 			}
+			head = append(head, a.distance(c)...)
 			return a.conflictRow(&e, head, w, 2)
 		})
 		st := listState{sel: s.list.sel - win.offset, top: s.list.top - win.offset}
@@ -476,18 +389,26 @@ func (a *App) drawSearch(p *painter, b uv.Rectangle) {
 	if s.terminal != 0 {
 		action = "add at the end of the plot"
 	}
+	if s.onPick != nil {
+		action = "choose"
+	}
 	p.keyHints(inner.Min.X, inner.Max.Y-1, inner.Dx(), "type", "words or an id", "↑↓", "select", "enter", action, "esc", "close")
 }
 
 func (a *App) drawPrompt(p *painter, b uv.Rectangle) {
-	inner := a.modal(p, b, 76, 6, "Change", "")
-	p.text(inner.Min.X, inner.Min.Y, inner.Dx(), a.prompt.label, stFaint)
-	p.line(inner.Min.X, inner.Min.Y+1, inner.Dx(), line{{"› ", stAccent}, {a.prompt.input, stBold}, {"█", stAccent}})
-	if a.status != "" {
-		p.text(inner.Min.X, inner.Min.Y+3, inner.Dx(), a.status, stError)
-	} else {
-		p.keyHints(inner.Min.X, inner.Min.Y+3, inner.Dx(), "enter", "apply", "esc", "cancel")
+	title := a.prompt.title
+	if title == "" {
+		title = "Change"
 	}
+	inner := a.modal(p, b, 84, 8, title, "")
+	p.text(inner.Min.X, inner.Min.Y, inner.Dx(), a.prompt.label, stFaint)
+	ls := a.prompt.in.lines(stBold, inner.Dx()-2)
+	if len(ls) > 3 {
+		ls = ls[len(ls)-3:]
+	}
+	p.text(inner.Min.X, inner.Min.Y+1, 2, "› ", stAccent)
+	p.lines(uv.Rect(inner.Min.X+2, inner.Min.Y+1, inner.Dx()-2, 3), ls)
+	a.panelFooter(p, inner, "enter", "apply", "esc", "cancel")
 }
 
 func (a *App) drawHelp(p *painter, b uv.Rectangle) {

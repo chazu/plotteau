@@ -13,13 +13,24 @@ import (
 	"github.com/chazu/plotteau/internal/plotto"
 )
 
+// newTestApp makes an app with all options off: the tool as the book gives
+// it. The tests of the additions use newFullApp.
 func newTestApp(t *testing.T) *App {
+	t.Helper()
+	a := newFullApp(t)
+	a.SetOptions(PlainOptions())
+	return a
+}
+
+// newFullApp makes an app with the default options.
+func newFullApp(t *testing.T) *App {
 	t.Helper()
 	d, err := data.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := New(d, rand.New(rand.NewPCG(1, 2)))
+	a.Inline = true
 	a.Now = func() time.Time { return time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC) }
 	a.SaveDir = t.TempDir()
 	// The Masterplot of the worked example in the introduction of the book.
@@ -61,6 +72,7 @@ func keys(a *App, names ...string) {
 		"enter": {Code: uv.KeyEnter}, "esc": {Code: uv.KeyEscape}, "tab": {Code: uv.KeyTab},
 		"up": {Code: uv.KeyUp}, "down": {Code: uv.KeyDown}, "left": {Code: uv.KeyLeft}, "right": {Code: uv.KeyRight},
 		"backspace": {Code: uv.KeyBackspace}, "end": {Code: uv.KeyEnd}, "home": {Code: uv.KeyHome},
+		"space": {Code: uv.KeySpace, Text: " "}, "ctrl+u": {Code: 'u', Mod: uv.ModCtrl}, "ctrl+j": {Code: 'j', Mod: uv.ModCtrl},
 	}
 	for _, n := range names {
 		if k, ok := special[n]; ok {
@@ -245,7 +257,7 @@ func TestSaveAndMasterplot(t *testing.T) {
 	if !a.statusErr {
 		t.Error("save of an empty plot should fail")
 	}
-	keys(a, "u", "s")
+	keys(a, "u", "w")
 	path := a.SaveDir + "/plot-20261128-210000.md"
 	got, err := os.ReadFile(path)
 	if err != nil {

@@ -53,6 +53,9 @@ type Entry struct {
 	Add, Remove []string
 	// Origin tells how the entry came into the plot.
 	Origin string
+	// Note is the writer's own version of the situation. The book says to
+	// use a Conflict as a suggestion for an equivalent of your own.
+	Note string
 }
 
 // NewEntry makes an entry for a Conflict with no manipulations.
@@ -157,7 +160,9 @@ func (e *Entry) CycleOption() {
 
 // Segments returns the text of the entry, with parts, option and symbol
 // changes applied.
-func (e *Entry) Segments() []Segment {
+func (e *Entry) Segments() []Segment { return e.segments(nil) }
+
+func (e *Entry) segments(v *View) []Segment {
 	var out []Segment
 	for i := range e.Conflict.Parts {
 		if !e.UsesPart(i + 1) {
@@ -166,28 +171,53 @@ func (e *Entry) Segments() []Segment {
 		if len(out) > 0 {
 			out = append(out, Segment{Text: " "})
 		}
-		out = append(out, e.PartSegments(i+1)...)
+		out = append(out, e.partSegments(i+1, v)...)
 	}
 	return out
 }
 
 // PartSegments returns the text of part n (the first part is 1), with the
 // option and the symbol changes applied.
-func (e *Entry) PartSegments(n int) []Segment {
+func (e *Entry) PartSegments(n int) []Segment { return e.partSegments(n, nil) }
+
+// partSegments writes part n. A View adds the names and the pronouns of the
+// cast.
+func (e *Entry) partSegments(n int, v *View) []Segment {
 	if n < 1 || n > len(e.Conflict.Parts) {
 		return nil
 	}
 	p := e.Conflict.Parts[n-1]
-	out := e.Subst.Apply(ParseText(p.Text))
+	var fix *pronounFixer
+	if v != nil && v.Pronouns {
+		fix = v.fixer(e)
+		// A pronoun can refer to a character of an earlier part.
+		for i := 0; i < n-1; i++ {
+			if e.UsesPart(i + 1) {
+				fix.prime(ParseText(e.Conflict.Parts[i].Text))
+			}
+		}
+	}
+	render := func(text string) []Segment {
+		segs := ParseText(text)
+		if fix != nil {
+			segs = fix.rewrite(segs)
+		}
+		segs = e.Subst.Apply(segs)
+		if v != nil && v.Names {
+			segs = v.named(segs)
+		}
+		return segs
+	}
+	out := render(p.Text)
 	switch {
 	case len(p.Options) == 0:
 	case e.Option >= 1 && e.Option <= len(p.Options):
 		out = append(out, Segment{Text: " "})
-		out = append(out, e.Subst.Apply(ParseText(cleanOption(p.Options[e.Option-1], true)))...)
+		out = append(out, render(cleanOption(p.Options[e.Option-1], true))...)
 	default:
 		for j, o := range p.Options {
 			out = append(out, Segment{Text: fmt.Sprintf(" (%d) ", j+1)})
-			out = append(out, e.Subst.Apply(ParseText(cleanOption(o, j == len(p.Options)-1)))...)
+			out = append(out, render(cleanOption(o, j == len(p.Options)-1))...)
 		}
 	}
 	return out
@@ -275,13 +305,15 @@ func (e *Entry) Suggestions(k Kind) []Suggestion {
 
 // Plot is a Masterplot and the sequence of Conflicts that exemplifies it.
 type Plot struct {
+	// Name is the name of the branch that holds this plot.
+	Name       string
 	Masterplot Masterplot
 	Entries    []Entry
 }
 
 // Clone returns a deep copy of the plot.
 func (p *Plot) Clone() *Plot {
-	out := &Plot{Masterplot: p.Masterplot, Entries: make([]Entry, len(p.Entries))}
+	out := &Plot{Name: p.Name, Masterplot: p.Masterplot, Entries: make([]Entry, len(p.Entries))}
 	for i, e := range p.Entries {
 		e.Parts = append([]int(nil), e.Parts...)
 		e.Subst = e.Subst.clone()
@@ -347,35 +379,6 @@ func (p *Plot) Cast() []string {
 		}
 	}
 	return out
-}
-
-// Markdown writes the plot as a Markdown outline.
-func (p *Plot) Markdown(d *Dataset) string {
-	var b strings.Builder
-	b.WriteString("# Plotto plot\n\n")
-	m := p.Masterplot
-	if a, bc, c := d.AClause(m.A), d.BClause(m.B), d.CClause(m.C); a != nil && bc != nil && c != nil {
-		b.WriteString("## Masterplot\n\n")
-		fmt.Fprintf(&b, "- A %d: %s,\n", a.Number, clauseText(a.Text))
-		fmt.Fprintf(&b, "- B %d: %s,\n", bc.Number, clauseText(bc.Text))
-		fmt.Fprintf(&b, "- C %d: %s.\n\n", c.Number, clauseText(c.Text))
-	}
-	b.WriteString("## Conflicts\n\n")
-	for i := range p.Entries {
-		e := &p.Entries[i]
-		fmt.Fprintf(&b, "%d. **%s.** %s\n", i+1, e.Label(), e.Text())
-	}
-	if cast := p.Cast(); len(cast) > 0 {
-		b.WriteString("\n## Characters\n\n")
-		for _, s := range cast {
-			if ch := d.Character(s); ch != nil {
-				fmt.Fprintf(&b, "- %s: %s\n", s, ch.Description)
-			} else {
-				fmt.Fprintf(&b, "- %s\n", s)
-			}
-		}
-	}
-	return b.String()
 }
 
 // Outline writes the plot as plain text for a terminal.

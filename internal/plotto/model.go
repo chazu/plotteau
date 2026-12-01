@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Dataset is the full set of Plotto data.
@@ -27,6 +28,12 @@ type Dataset struct {
 	byID   map[string]*Conflict
 	bySym  map[string]*Character
 	byTerm map[int][]*Conflict
+
+	revLead  map[string][]revLink
+	revCarry map[string][]revLink
+	graphs   [2]*Graph
+	simOnce  sync.Once
+	sim      *simIndex
 }
 
 // Meta records where the data came from.
@@ -158,6 +165,8 @@ func (d *Dataset) Index() error {
 			}
 		}
 	}
+	d.indexReverse()
+	d.graphs = [2]*Graph{}
 	return nil
 }
 
