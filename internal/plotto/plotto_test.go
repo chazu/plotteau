@@ -282,8 +282,9 @@ func TestPlotEdit(t *testing.T) {
 	if s := p.Masterplot.Sentence(d); s != "A Person in Love, engaging in a difficult enterprise, emerges happily." {
 		t.Fatalf("sentence: %q", s)
 	}
-	md := p.Markdown(d)
-	for _, want := range []string{"- A 1: A Person in Love,", "1. **10.** A, poor, loves B.", "- F-B: father of B"} {
+	proj := &Project{Plots: []*Plot{p}}
+	md := proj.Markdown(d, proj.View(d))
+	for _, want := range []string{"- A 1: A Person in Love,", "1. **10.** A, poor, loves B.", "- F-B (father of B)"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}

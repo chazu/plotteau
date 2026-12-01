@@ -19,6 +19,10 @@ Or build a binary with `make build`.
 | `-seed N` | Make the random choices repeatable. |
 | `-gen N` | Print a random plot of N Conflicts and stop. The interface does not start. |
 | `-data FILE` | Use a different dataset in place of the embedded Plotto data. |
+| `-plain` | Show only what the book gives. All additions of plotteau are off. |
+| `-model ID` | The Claude model for the assistant. The default is `claude-opus-5-5`. `$PLOTTEAU_MODEL` does the same. |
+
+`plotteau story.json` opens a project file. If the file does not exist, the first save makes it.
 
 Press `?` in the tool for the rules and all keys.
 
@@ -74,9 +78,92 @@ On the plot screen you can also do these things.
 - Press `e` to find an ending. The search shows the terminal Conflicts of your C Clause. Conflicts with the characters of your plot come first.
 - Press `/` to search all Conflicts by words or by id.
 - Press `J` and `K` to put the Conflicts in a different sequence, `x` to remove one, and `u` to undo.
-- Press `s` to save the plot as a Markdown file.
+- Press `s` to save the project, and `w` to write the plot as a Markdown file.
 
 When you quit, the tool prints the plot to the terminal.
+
+## From the book to your story
+
+The book says that you must not use a Conflict literally.
+A Conflict is a suggestion for an equivalent from your own experience.
+The first version of plotteau did the mechanical part of the method and stopped there.
+The keys below are for the second part. All of them are on the plot screen.
+
+### A notebook
+
+| Key | What it does |
+| --- | --- |
+| `i` | Write your own version of the selected beat. The plot shows your text first and the text of the book below it. |
+| `a` | Show questions about the selected beat. `enter` puts your answer in the note of the beat. |
+| `C` | The cast. Give a character a name, pronouns and a note: `Mara, she, a customs clerk`. The name takes the place of the symbol. |
+| `t` | The setting card. Deal a time, a place, a trade and a rule for the telling, or write your own. |
+| `T` | Give the story a title. |
+| `f` `[` `]` `B` | Branches. `f` copies the plot to a new branch, `[` and `]` go from branch to branch, `B` lists them. |
+| `s` `w` | `s` saves the project file. `w` writes a Markdown file, where your version leads each beat. |
+
+The questions come from the beat itself. Some examples:
+
+- `X` is in the beat: "What exactly is X? Who made it, who wants it, and what would its loss cost?"
+- A character comes into the plot at beat 4: "Where was he until now, and why does he arrive at this moment?"
+- The text has the word "secret": "Who else knows the secret? What does it cost to keep it one more day?"
+- The theme changes: "The plot turns from Misfortune to Simulation. What single event makes the turn?"
+
+The first questions show below the plot, in the Ask panel.
+
+### Ideas
+
+| Key | What it does |
+| --- | --- |
+| `b` | **Bridge.** Find chains of Conflicts from the selected beat to the next beat, to an ending of the C Clause, or to a Conflict that you choose with `/`. `enter` puts the chain in the plot. |
+| `U` | **Unmask.** Find two characters who have the same sex and are never in one beat. One can be the other in disguise: the stranger is the father of B. |
+| `v` | **Point of view.** Read the beats of one character, with a question for each part of the plot that the character is not in. `tab` shows the whole plot with the character in the place of the protagonist. `enter` finds a Conflict for a subplot of the character. |
+| `L` | **Alike.** Show the Conflicts with words most like those of the selected Conflict. The book does not have to link them. |
+| `p` | **Claude.** Ask a language model for ideas. See below. |
+
+### Marks on the plot screen
+
+| Mark | Meaning |
+| --- | --- |
+| `↩` | A reverse link. The book names the selected Conflict in the list of this Conflict, and not the other way. |
+| `⇢2` | The number of steps from this Conflict to an ending of your C Clause. |
+| `↷ Revenge` | This suggestion turns the plot to a different theme. |
+| `Shape` | The themes of the plot in sequence. A theme is a subgroup of the book, such as Misfortune. |
+| `✎` | Your own version of a beat. |
+
+The reverse links come from a fact about the data.
+The book often says in the list of X that Y can follow X, and does not say in the list of Y that X can come before Y.
+plotteau reads each reference from the two ends.
+This raises the number of lead-ups from 5,309 to 9,737, and the number of carry-ons from 5,730 to 9,753.
+
+### The assistant
+
+`p` sends the plot to Claude and gives you five things to ask for:
+
+1. Three concrete versions of the selected beat.
+2. The beat in plain words of today, with the names of your cast.
+3. Five questions that only this plot can raise.
+4. Three ways to get from this beat to the next one.
+5. A synopsis of the whole plot.
+
+`enter` puts an answer in your note, and the synopsis goes into the project.
+
+A request sends the Masterplot, the setting, the cast and each beat with your notes to the Claude API.
+Nothing goes there before you choose a line of the menu.
+The assistant needs credentials: set `ANTHROPIC_API_KEY`, or run `ant auth login`.
+If a safety classifier of the API declines a request, the API passes it to a second model. A plot with a crime in it can cause this.
+
+### Options
+
+Each addition is an option. Press `O` to turn one off or on:
+names, pronouns, questions, reverse links, distance to an ending, shape, and the assistant.
+plotteau keeps the options in `plotteau/options.json` in your configuration directory.
+`-plain` turns all of them off for one run.
+
+### The project file
+
+`s` writes a JSON file with all branches, the notes, the cast and the setting.
+A Conflict is in the file by its id, so the file is small and you can edit it.
+The first save makes `plot-DATE-TIME.json` in the current directory, unless you gave a file name when you started plotteau.
 
 ### Two rules that the tool adds
 
@@ -85,7 +172,9 @@ It also carries the changes along the chain.
 If Conflict 1461a is in the plot with `ch A to B`, a carry-on of 1461a gets the same change.
 The tool makes a carried change a transposition, so that a Conflict with A and B does not become "B loves B".
 
-A change does not correct the pronouns. Read "he" and "she" for the new character.
+plotteau corrects the pronouns after a change, and for a cast member with pronouns of their own.
+The rules are rules of thumb: "he" refers to the subject of the sentence, and "him" to the other man.
+They can be wrong when a Conflict has two characters of one sex. Nouns such as "wife" stay as they are.
 
 ## The data
 
@@ -107,18 +196,19 @@ The importer matched 1,401 of the 1,416 entries. The other 15 have scan errors i
 | --- | --- |
 | `cmd/plotteau` | The tool. |
 | `cmd/plotto-import` | The importer that writes `data/plotto.json`. |
-| `internal/plotto` | The data model and the rules: Masterplot, Conflict, link, symbol change, plot. |
+| `internal/plotto` | The data model and the rules: Masterplot, Conflict, link, symbol change, plot. Also the project, the cast, the questions and the network of Conflicts. |
 | `internal/importer` | The reader for the XML and the book text. |
 | `internal/tui` | The interface. It draws on any ultraviolet screen, so the tests use a buffer. |
+| `internal/llm` | The assistant: the requests and the client for the Claude API. |
 
 Run the checks with `make test`.
 
 ## Ideas for later
 
-- Correct the pronouns when a change gives a character a different sex.
-- Save a plot and load it again.
 - Add new Conflicts, Clauses and rules in a second data file that extends the Plotto data.
-- Give each character of a plot a name.
+- Correct nouns such as "wife" and "man" for a character with a different sex.
+- Let a note of the writer become a Conflict of its own, with links.
+- Show two branches side by side.
 
 ## The idea
 
